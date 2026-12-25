@@ -62,7 +62,8 @@ const once = async () => {
 	const ms = Math.round(performance.now() - at);
 	await s.waitExit();
 	exits.push(Math.round(performance.now() - at));
-	paths.add(s.windowsJobOwnership ?? "none");
+	const path = s.windowsJobOwnership;
+	paths.add(path === undefined ? "none" : path.reason ? path.kind + " (" + path.reason + ")" : path.kind);
 	return ms;
 };
 const exits = [], paths = new Set();
