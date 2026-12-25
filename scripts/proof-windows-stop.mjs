@@ -61,9 +61,13 @@ const once = async () => {
 	await new Promise((resolve) => s.onData(resolve));
 	const ms = Math.round(performance.now() - at);
 	await s.waitExit();
+	exits.push(Math.round(performance.now() - at));
+	paths.add(s.windowsJobOwnership ?? "none");
 	return ms;
 };
+const exits = [], paths = new Set();
 out.firstOutputMs = await once();
+out.firstExitMs = exits.pop();
 await measure("stop-right-after-start", 301, async (n) => stop(await start(n)));
 await measure("timeout-2s", 302, async (n) => { const s = await start(n, 2000); const e = await within(s.waitExit(), 20000); return e === "late" ? "no exit in 20 s" : await s.programsUnaccounted(1000); });
 await measure("quit-right-after-start", 303, async (n) => {
@@ -84,6 +88,26 @@ await measure("stop-on-a-busy-machine", 305, async (n) => {
 });
 out.repeatOutputMs = [];
 for (let i = 0; i < 10; i++) out.repeatOutputMs.push(await once());
+out.repeatExitMs = exits;
+// A server the command leaves running must survive its shell and still be ended by a later kill.
+{
+	const s = createPipeFallbackSession({ command: bash, args: ["-c", program(306) + " >/dev/null 2>&1 & echo up"] });
+	const at = performance.now();
+	await within(s.waitExit(), 20000);
+	const settledMs = Math.round(performance.now() - at);
+	await new Promise((r) => setTimeout(r, 1000));
+	const running = survivors(306);
+	s.kill("SIGTERM");
+	await new Promise((r) => setTimeout(r, 1500));
+	out.leftover = { settledMs, running, afterKill: survivors(306) };
+	clear();
+}
+out.ownership = [...paths];
 console.log("PROOF " + JSON.stringify(out));
 writeFileSync("proof.json", JSON.stringify(out));
-if (process.env.PROOF_REQUIRE_CLEAN === "true" && out.cases.some((c) => c.survivors > 0)) process.exit(1);
+if (process.env.PROOF_REQUIRE_CLEAN === "true") {
+	const bad = out.cases.filter((c) => c.survivors > 0).map((c) => c.name);
+	if (win && out.ownership.join() !== "job") bad.push("not owned by a job: " + out.ownership);
+	if (out.leftover.running !== 1 || out.leftover.afterKill !== 0) bad.push("leftover " + JSON.stringify(out.leftover));
+	if (bad.length > 0) { console.error("failed: " + bad.join("; ")); process.exit(1); }
+}
