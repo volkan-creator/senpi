@@ -1,6 +1,7 @@
 // Throwaway measurement (never merged): latency of the bundled shell, and programs left after stop, timeout and quit.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { createPipeFallbackSession } from "../packages/pty/src/pipe-fallback.ts";
 
 const win = process.platform === "win32";
@@ -69,6 +70,17 @@ await measure("quit-right-after-start", 303, async (n) => {
 	const c = spawn(process.execPath, [process.argv[1], "quit-child", String(n)], { stdio: "inherit" });
 	const [code] = await new Promise((r) => c.once("exit", (...a) => r(a)));
 	if (code !== 0) throw new Error("quit child exit " + code);
+});
+// The program starts only after the stop began, so a process listing taken by the stop cannot contain it.
+await measure("stop-before-program-starts", 304, async (n) => {
+	const s = createPipeFallbackSession({ command: bash, args: ["-c", "(sleep 0.3; exec " + program(n) + ") & echo up; wait"] });
+	await new Promise((resolve) => s.onData((d) => String(d).includes("up") && resolve()));
+	return stop(s);
+});
+// The machine is busy, as when many programs start at once: every lookup the stop needs gets slower.
+await measure("stop-on-a-busy-machine", 305, async (n) => {
+	const busy = Array.from({ length: availableParallelism() * 2 }, () => spawn(process.execPath, ["-e", "for(;;);"], { stdio: "ignore" }));
+	try { return await stop(await start(n)); } finally { for (const b of busy) b.kill("SIGKILL"); }
 });
 out.repeatOutputMs = [];
 for (let i = 0; i < 10; i++) out.repeatOutputMs.push(await once());
