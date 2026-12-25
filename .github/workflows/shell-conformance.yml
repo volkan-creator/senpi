@@ -18,22 +18,40 @@ jobs:
         runner: [windows-latest, windows-11-arm]
         n: ${{ fromJSON(inputs.count) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24", cache: npm }
       - run: npm ci --ignore-scripts
+      - name: Old code (before the job supervisor)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: 94a6c62c8b5bf0e3b33ac196e6c0232b95cb0d49, path: old, persist-credentials: false }
+      - run: npm ci --ignore-scripts
+        working-directory: old
+      - name: Old code measured
+        run: node scripts/proof-windows-stop.mjs
+        working-directory: old
+        timeout-minutes: 6
+        env:
+          PROOF_COMMIT: 94a6c62c8b5bf0e3b33ac196e6c0232b95cb0d49
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with: { bun-version: "1.5.0" }
-      - if: inputs.tools
+      - name: New code measured
+        if: always()
+        run: node scripts/proof-windows-stop.mjs
+        timeout-minutes: 6
+        env:
+          PROOF_COMMIT: ${{ github.sha }}
+          PROOF_REQUIRE_CLEAN: ${{ inputs.require_clean }}
+      - if: always() && inputs.tools
         run: bun scripts/proof-windows-tools.mjs
         timeout-minutes: 5
         env:
           PROOF_COMMIT: ${{ github.sha }}
-      - run: node scripts/proof-windows-stop.mjs
-        timeout-minutes: 4
-        env:
-          PROOF_COMMIT: ${{ github.sha }}
-          PROOF_REQUIRE_CLEAN: ${{ inputs.require_clean }}
+      - name: Windows-only tests of the job supervisor
+        if: always()
+        run: node ../../scripts/run-tests.mjs vitest run test/windows-job-supervisor.windows.test.ts
+        working-directory: packages/pty
+        timeout-minutes: 5
